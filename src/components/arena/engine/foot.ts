@@ -68,6 +68,11 @@ interface V3 { x: number; y: number; z: number }
 const CM = 0.0084;
 /** Amortissement de la rotation (1/s). */
 const SPIN_DECAY = 0.28;
+/** Rotation latérale maximale (rad/s) : ~11 tours/s, le haut de ce que mesurent les frappes pros. */
+const SPIN_MAX = 70;
+/** Accélération latérale maximale due à l'effet (m/s²) : coup franc / penalty. */
+const AX_MAX_FK = 12;
+const AX_MAX_PEN = 7;
 
 function ballAccel(v: V3, w: V3): V3 {
   const sp = Math.hypot(v.x, v.y, v.z);
@@ -870,10 +875,11 @@ export class FootEngine {
       const d = ((p.x - S.x) * ly - (p.y - S.y) * lx) / len;
       if (Math.abs(d) > Math.abs(bulge)) bulge = d;
     }
-    const T = Math.hypot(D, tx - this.bx) / v;
-    // Effet franc et banane réaliste : courbure prononcée contournant ou enroulant le mur
-    const maxAx = (fk ? 6.5 : 3.4) * 8 / (T * T);
-    const ax = clamp((bulge / this.h) * 1450, -maxAx, maxAx);
+    // Effet : accélération latérale plafonnée aux valeurs mesurées sur de vraies frappes enroulées
+    // (≈ 12 m/s² pour un coup franc brossé, soit 3 à 4 m de courbe sur 22 m ; ≈ 7 m/s² sur penalty, < 1 m).
+    // Une courbe du doigt de 8 % de l'écran donne l'effet maximal.
+    const maxAx = fk ? AX_MAX_FK : AX_MAX_PEN;
+    const ax = clamp((bulge / this.h) / 0.08, -1, 1) * maxAx;
     const over = v > (fk ? 30.5 : 32);
     if (!preview) {
       const n = this.setupData.diff.aimNoise * (0.08 + Math.max(0, v - 29) * 0.04);
@@ -886,7 +892,7 @@ export class FootEngine {
     // Topspin / "feuille morte" : trajectoire qui monte au-dessus du mur puis plonge vivement sous la barre
     const topspin = fk ? clamp(18 + (v - 15) * 1.15, 12, 38) : (v > 25 ? 14 : v < 17 ? -16 : 6);
     // Effet brossé latéral (Magnus réactif et courbure banane)
-    const sideSpin = clamp(ax / (CM * v), -240, 240);
+    const sideSpin = clamp(ax / (CM * v), -SPIN_MAX, SPIN_MAX);
     // Frappe flottante (knuckleball) si tir ultra droit et rapide
     const isKnuckle = Math.abs(bulge) < this.h * 0.007 && v > 24;
     const w: V3 = {
@@ -1453,7 +1459,7 @@ export class FootEngine {
       base += 25;
       detail = t("Petit filet");
     }
-    if (Math.abs(p.ax) > 6) {
+    if (Math.abs(p.ax) > 4.5) {
       tags.push("effet");
       base += 25;
       detail = detail ? t("{detail} · enroulée", { detail }) : t("Frappe enroulée");
@@ -2571,7 +2577,7 @@ export class FootEngine {
     if (pts.length < 3) return;
     const age = this.outcome ? clamp((this.t - this.resolvedAt) / 1.2, 0, 1) : 0;
     if (age >= 1) return;
-    const strong = this.pending && Math.abs(this.pending.ax) > 5;
+    const strong = this.pending && Math.abs(this.pending.ax) > 4;
     const n = pts.length;
     ctx.lineCap = "round";
     for (let i = 1; i < n; i++) {

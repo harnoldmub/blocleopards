@@ -106,6 +106,41 @@ export function Stars({ n, size = 18, total = 3 }: { n: number; size?: number; t
 /** Illustration de carte : les vrais personnages du jeu, dessinés en direct. */
 export function GamePreview({ game, reduced }: { game: "foot" | "basket" | "envol"; reduced: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const ref3d = useRef<HTMLCanvasElement>(null);
+  const [ready3d, setReady3d] = useState(false);
+  const stop2d = useRef(false);
+  // vraie cage / vrai panier en 3D (modèles « 3D assets/Foot »), chargés quand la carte approche de l'écran ;
+  // le dessin 2D reste affiché en attendant et sert de repli
+  useEffect(() => {
+    const cv = ref3d.current;
+    if (!cv || game === "envol") return;
+    let cleanup: (() => void) | null = null;
+    let cancelled = false;
+    const io = new IntersectionObserver(
+      ([e]) => {
+        if (!e.isIntersecting) return;
+        io.disconnect();
+        import("./engine/cards3d")
+          .then((m) =>
+            m.mountCard(cv, game, reduced, () => {
+              stop2d.current = true;
+              setReady3d(true);
+            })
+          )
+          .then((c) => (cancelled ? c() : (cleanup = c)))
+          .catch((err) => console.warn("[arène] illustration 3D indisponible", err));
+      },
+      { rootMargin: "200px" }
+    );
+    io.observe(cv);
+    return () => {
+      cancelled = true;
+      io.disconnect();
+      cleanup?.();
+      stop2d.current = false;
+      setReady3d(false);
+    };
+  }, [game, reduced]);
   useEffect(() => {
     const cv = ref.current;
     if (!cv) return;
@@ -285,12 +320,24 @@ export function GamePreview({ game, reduced }: { game: "foot" | "basket" | "envo
         const hy = (sk.haL.y + sk.haR.y) / 2 + 0.14;
         drawBasketball(ctx, pl.sx + hx * pl.s, pl.sy - hy * pl.s, 0.12 * pl.s, t);
       }
-      if (!reduced) raf = requestAnimationFrame(draw);
+      if (!reduced && !stop2d.current) raf = requestAnimationFrame(draw);
     };
     draw();
     return () => cancelAnimationFrame(raf);
   }, [game, reduced]);
-  return <canvas ref={ref} className="block h-full w-full" aria-hidden="true" />;
+  return (
+    <div className="relative h-full w-full">
+      <canvas ref={ref} className="block h-full w-full" aria-hidden="true" />
+      {game !== "envol" && (
+        <canvas
+          ref={ref3d}
+          className="absolute inset-0 block h-full w-full transition-opacity duration-500 motion-reduce:transition-none"
+          style={{ opacity: ready3d ? 1 : 0 }}
+          aria-hidden="true"
+        />
+      )}
+    </div>
+  );
 }
 
 /**

@@ -167,6 +167,7 @@ export class BasketEngine {
       }, dc);
     }
     c3.buildHoop(BOARD_Z, brandImage(LOGO_BL));
+    c3.buildStands(s.stage.venue);
     c3.setShadowCenter(this.S.x * 0.5, this.S.z * 0.5);
     this.drive3D();
   }

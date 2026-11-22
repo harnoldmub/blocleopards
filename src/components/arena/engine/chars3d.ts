@@ -10,6 +10,7 @@ import { charById, charFor, hasJersey, type CharDef } from "../lib/roster";
 import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
 import type { Camera } from "./scene";
 import { computeSkin, type SkinInput } from "./skinTransfer";
+import { loadProps, seatRows, RDC } from "./props3d";
 
 /** Lance le transfert de peau dans un worker ; repli en direct si les workers sont indisponibles. */
 function runSkin(input: SkinInput): Promise<{ skI: Uint16Array; skW: Float32Array }> {
@@ -962,7 +963,23 @@ export class Chars3D {
     this.ball.castShadow = true;
     this.ball.visible = false;
     this.scene.add(this.ball);
+    // vrai ballon cousu (panneaux bleu Léopards) dès que le modèle est arrivé ; la sphère texturée sert de repli
+    if (ballKind === "foot") {
+      loadProps().then((p) => {
+        if (!p || this.disposed) return;
+        const old = this.ball.material as THREE.MeshStandardMaterial;
+        this.ball.geometry.dispose();
+        old.map?.dispose();
+        old.dispose();
+        this.ball.geometry = p.ball;
+        this.ball.material = [
+          new THREE.MeshStandardMaterial({ color: RDC.blue, roughness: 0.38, metalness: 0 }),
+          new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.32, metalness: 0 })
+        ];
+      });
+    }
   }
+  private disposed = false;
 
   async load(names: ClipName[]) {
     try {
@@ -1680,7 +1697,7 @@ export class Chars3D {
 
   /* ---------------- Panier de basket 3D ---------------- */
   private hoop: THREE.Group | null = null;
-  private hoopNet: THREE.Mesh | null = null;
+  private hoopNet: THREE.Object3D | null = null;
 
   buildHoop(boardZ: number, logo?: HTMLImageElement | null) {
     if (this.hoop) this.scene.remove(this.hoop);
@@ -1746,7 +1763,78 @@ export class Chars3D {
     this.hoopNet = net;
     this.hoop = g;
     this.scene.add(g);
+    // cercle et filet modélisés (vraies mailles) à la place du tore et du filet texturé
+    loadProps().then((p) => {
+      if (!p || this.hoop !== g) return;
+      const rim3 = new THREE.Mesh(p.rim, rimMat);
+      rim3.position.set(0, RIM_Y, 0);
+      rim3.castShadow = true;
+      const net3 = new THREE.Mesh(p.net, new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.85, side: THREE.DoubleSide }));
+      net3.castShadow = true;
+      const pivot = new THREE.Group();
+      pivot.position.set(0, RIM_Y, 0);
+      pivot.add(net3);
+      g.remove(rim, net);
+      net.geometry.dispose();
+      (net.material as THREE.MeshStandardMaterial).map?.dispose();
+      (net.material as THREE.Material).dispose();
+      g.add(rim3, pivot);
+      this.hoopNet = pivot;
+    });
   }
+
+  /* ---------------- Sièges de tribune 3D (basket) ---------------- */
+  private stands: THREE.Group | null = null;
+
+  /**
+   * Playground : petit gradin de 3 rangées aux couleurs RDC le long de la ligne de touche gauche.
+   * La salle a déjà ses tribunes dessinées : rien à ajouter.
+   */
+  buildStands(venue: "arena" | "street" | null) {
+    if (this.stands) {
+      this.scene.remove(this.stands);
+      // les géométries des sièges sont partagées (cache de props3d) : on ne libère que les marches
+      this.stands.traverse((o: any) => {
+        if (o.geometry?.type === "BoxGeometry") o.geometry.dispose();
+        o.material?.dispose?.();
+      });
+      this.stands = null;
+    }
+    this.standsToken = null;
+    if (venue !== "street") return;
+    const token = (this.standsToken = {});
+    loadProps().then((p) => {
+      if (!p || this.standsToken !== token) return;
+      const seats: { x: number; y: number; z: number; rotY: number; color: number }[] = [];
+      const pal = [RDC.blue, RDC.yellow, RDC.red];
+      for (let r = 0; r < 3; r++) {
+        const x = 9.2 + r * 0.95;
+        for (let i = 0; i < 18; i++) seats.push({ x, y: r * 0.42, z: 0.6 - i * 0.62, rotY: -Math.PI / 2, color: pal[(r + Math.floor(i / 6)) % 3] });
+      }
+      const g = seatRows(p, seats);
+      // marches en béton sous les rangées surélevées (une boîte par rangée)
+      const step = new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 0.9 });
+      const rowsAt = new Map<string, { x: number; y: number; z0: number; z1: number }>();
+      for (const s of seats) {
+        if (s.y <= 0) continue;
+        const k = `${s.x}|${s.y}`;
+        const r = rowsAt.get(k) || { x: s.x, y: s.y, z0: s.z, z1: s.z };
+        r.z0 = Math.min(r.z0, s.z);
+        r.z1 = Math.max(r.z1, s.z);
+        rowsAt.set(k, r);
+      }
+      for (const r of rowsAt.values()) {
+        const len = r.z1 - r.z0 + 0.7;
+        const box = new THREE.Mesh(new THREE.BoxGeometry(0.95, r.y, len), step);
+        box.position.set(r.x, r.y / 2, (r.z0 + r.z1) / 2);
+        box.receiveShadow = true;
+        g.add(box);
+      }
+      this.stands = g;
+      this.scene.add(g);
+    });
+  }
+  private standsToken: object | null = null;
 
   /** Le filet s'étire quand le ballon passe dedans. */
   updateHoop(pulse: number, t: number) {
@@ -1977,6 +2065,8 @@ export class Chars3D {
   }
 
   dispose() {
+    this.disposed = true;
+    this.buildStands(null);
     if (this.trophy) {
       this.scene.remove(this.trophy);
       this.trophy.traverse((o: any) => {
