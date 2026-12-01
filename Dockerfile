@@ -42,15 +42,16 @@ WORKDIR /app
 
 ENV NODE_ENV=production
 ENV HOST=0.0.0.0
-ENV PORT=5000
+ENV PORT=8080
 
 COPY --from=builder /app/package.json ./
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/public ./public
 COPY --from=builder /app/data ./data
+COPY --from=builder /app/maintenance-server.mjs ./maintenance-server.mjs
 RUN mkdir -p /app/private
 
-EXPOSE 5000
+EXPOSE 8080
 
-CMD ["node", "./dist/server/entry.mjs"]
+CMD ["node", "maintenance-server.mjs"]
