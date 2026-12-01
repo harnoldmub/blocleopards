@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "astro dev",
     "build": "astro build",
-    "start": "HOST=0.0.0.0 node ./dist/server/entry.mjs",
+    "start": "node maintenance-server.mjs",
     "serve": "npm run build && node scripts/serve-built.mjs",
     "preview": "astro preview",
     "cms:dev": "sanity dev --host 127.0.0.1 --port 3333",
